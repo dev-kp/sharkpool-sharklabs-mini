@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SharkPool public API dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #121a2f;
+      --border: #243055;
+      --text: #e8ecf7;
+      --muted: #8b98b8;
+      --accent: #3dd6ff;
+      --warn: #ffb020;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(1200px 600px at 20% -10%, #1a2a4a 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    main { max-width: 960px; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+    h1 { font-size: 1.5rem; font-weight: 650; letter-spacing: -0.02em; margin: 0 0 0.35rem; }
+    .sub { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.75rem; }
+    .sub a { color: var(--accent); }
+    .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    section {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.1rem;
+    }
+    section h2 {
+      margin: 0 0 0.75rem;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .metric { font-variant-numeric: tabular-nums; font-size: 1.35rem; font-weight: 600; }
+    .metric small { display: block; font-size: 0.8rem; color: var(--muted); font-weight: 500; margin-top: 0.2rem; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
+    input[type="text"] {
+      flex: 1 1 220px;
+      padding: 0.55rem 0.65rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0a0f1c;
+      color: var(--text);
+    }
+    button {
+      padding: 0.55rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: rgba(61, 214, 255, 0.12);
+      color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 0.45rem 0.35rem; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    .banner {
+      display: none;
+      margin-bottom: 1rem;
+      padding: 0.75rem 1rem;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 176, 32, 0.45);
+      background: rgba(255, 176, 32, 0.08);
+      color: #ffe6bf;
+      font-size: 0.9rem;
+    }
+    .banner.show { display: block; }
+    .footer { margin-top: 2rem; font-size: 0.8rem; color: var(--muted); }
+    code { font-size: 0.85em; background: #0a0f1c; padding: 0.1rem 0.35rem; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SharkPool public data</h1>
+    <p class="sub">
+      Live data from <a href="https://public-api.sharkpool.org/docs" rel="noreferrer">public-api.sharkpool.org</a>
+      (rate limit 1 req/s, 45/min).
+    </p>
+    <div id="corsNote" class="banner"></div>
+
+    <div class="grid" id="metricsGrid">
+      <section><h2>SOL price</h2><div class="metric" id="solPrice">Loading</div></section>
+      <section><h2>SharkSOL APY</h2><div class="metric" id="sharkApy">Loading</div></section>
+      <section><h2>Pool (lamports)</h2><div class="metric" id="poolAmount">Loading</div></section>
+      <section><h2>TPS</h2><div class="metric" id="tps">Loading</div></section>
+    </div>
+
+    <section style="margin-top:1rem;">
+      <h2>Validator stake lookup</h2>
+      <p style="margin:0 0 0.5rem;color:var(--muted);font-size:0.9rem;">GET <code>/validators/vote/{voteAddress}/stake</code></p>
+      <div class="row">
+        <input type="text" id="vote" placeholder="Validator vote account address" autocomplete="off" />
+        <button type="button" id="stakeBtn">Fetch stake</button>
+      </div>
+      <pre id="stakeOut" style="margin-top:0.75rem;white-space:pre-wrap;word-break:break-all;font-size:0.82rem;color:var(--muted);"></pre>
+    </section>
+
+    <section style="margin-top:1rem;">
+      <h2>LST metrics (recent)</h2>
+      <div style="overflow:auto;">
+        <table>
+          <thead><tr><th>Time (UTC)</th><th>Ratio APY</th><th>Last epoch total (lamports)</th></tr></thead>
+          <tbody id="lstBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="footer">
+      Source: SharkLabs / SharkPool public API. If this page is opened as a local file, deploy to Vercel or Netlify (see <code>README.md</code>) so <code>/api</code> proxy requests succeed in the browser.
+    </p>
+  </main>
+  <script>
+    const DIRECT = "https://public-api.sharkpool.org";
+
+    function buildCandidates(path) {
+      const list = [];
+      if ((location.protocol === "https:" || location.protocol === "http:") && location.host) {
+        list.push(new URL("/api" + path, location.origin).toString());
+      }
+      list.push(DIRECT + path);
+      return list;
+    }
+
+    async function apiFetch(path) {
+      let lastErr;
+      for (const url of buildCandidates(path)) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return await res.json();
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr;
+    }
+
+    function fmtNum(n, digits) {
+      if (n == null || Number.isNaN(n)) return "—";
+      return Number(n).toLocaleString(undefined, { maximumFractionDigits: digits });
+    }
+
+    function lamportsToSol(l) {
+      if (l == null) return "—";
+      return fmtNum(Number(l) / 1e9, 4) + " SOL (equiv.)";
+    }
+
+    async function loadMetrics() {
+      const d = await apiFetch("/metrics");
+      document.getElementById("solPrice").innerHTML = "$" + fmtNum(d.solanaPrice, 4) + "<small>USD</small>";
+      document.getElementById("sharkApy").innerHTML = fmtNum(d.sharkSolApy * 100, 3) + "%<small>SharkSOL APY</small>";
+      document.getElementById("poolAmount").innerHTML = fmtNum(d.poolAmount, 0) + "<small>" + lamportsToSol(d.poolAmount) + "</small>";
+      document.getElementById("tps").innerHTML = fmtNum(d.transactionsPerSecond, 2) + "<small>transactions / sec</small>";
+    }
+
+    async function loadLst() {
+      const d = await apiFetch("/lst/metrics");
+      const body = document.getElementById("lstBody");
+      body.innerHTML = "";
+      const rows = (d.metrics || []).slice(0, 12);
+      for (const m of rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+          "<td>" + (m.time || "").replace("T", " ").replace("Z", "") + "</td>" +
+          "<td>" + fmtNum((m.ratioApy || 0) * 100, 3) + "%</td>" +
+          "<td>" + fmtNum(m.lastEpochTotalLamports, 0) + "</td>";
+        body.appendChild(tr);
+      }
+    }
+
+    async function loadStake() {
+      const vote = document.getElementById("vote").value.trim();
+      const out = document.getElementById("stakeOut");
+      const btn = document.getElementById("stakeBtn");
+      out.textContent = "";
+      if (!vote) {
+        out.textContent = "Enter a vote address.";
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const data = await apiFetch("/validators/vote/" + encodeURIComponent(vote) + "/stake");
+        out.textContent = JSON.stringify(data, null, 2);
+      } catch (e) {
+        out.textContent = String(e && e.message ? e.message : e);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function showCorsHelp() {
+      const el = document.getElementById("corsNote");
+      el.classList.add("show");
+      el.textContent =
+        "Browser requests to the public API are blocked by CORS when this site is not served with the bundled /api proxy. " +
+        "Deploy this folder to Vercel or Netlify (see README.md), or run demo.py to print API JSON in a terminal.";
+    }
+
+    (async () => {
+      try {
+        await loadMetrics();
+        await loadLst();
+      } catch (e) {
+        showCorsHelp();
+        document.getElementById("solPrice").textContent = "Unavailable";
+        document.getElementById("sharkApy").textContent = "Unavailable";
+        document.getElementById("poolAmount").textContent = "Unavailable";
+        document.getElementById("tps").textContent = "Unavailable";
+      }
+    })();
+
+    document.getElementById("stakeBtn").addEventListener("click", () => {
+      loadStake().catch(() => showCorsHelp());
+    });
+  </script>
+</body>
+</html>
